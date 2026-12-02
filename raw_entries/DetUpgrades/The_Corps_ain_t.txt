@@ -1,0 +1,60 @@
+{
+  "Name": "CardCustom",
+  "Transform": {
+    "posX": 0,
+    "posY": 0,
+    "posZ": 0,
+    "rotX": 0,
+    "rotY": 180,
+    "rotZ": 0,
+    "scaleX": 0.81,
+    "scaleY": 1.0,
+    "scaleZ": 0.75
+  },
+  "Nickname": "The Corps ain't ...",
+  "Description": "Points: 8\n\nThe Corps ain't payin' us by the hour!\n\nIf Sergeant Major Avery Johnson is taken as part of this Detachment, the following Marine units are no longer considered to have the Support keyword.\n\nUNSC Marine with Pulse Carbine\nUNSC Marine with BR55 Battle Rifle\nUNSC Marine with VK78 Commando\nUNSC Corporal with MA5K 'Avenger' Carbine",
+  "GMNotes": "HFMenu|det=ODST Corps",
+  "AltLookAngle": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.0
+  },
+  "ColorDiffuse": {
+    "r": 0.713235259,
+    "g": 0.713235259,
+    "b": 0.713235259
+  },
+  "Tags": [
+    "Det Upgrade"
+  ],
+  "LayoutGroupSortIndex": 0,
+  "Value": 0,
+  "Locked": false,
+  "Grid": false,
+  "Snap": true,
+  "IgnoreFoW": false,
+  "MeasureMovement": false,
+  "DragSelectable": true,
+  "Autoraise": true,
+  "Sticky": true,
+  "Tooltip": true,
+  "GridProjection": false,
+  "HideWhenFaceDown": true,
+  "Hands": true,
+  "CardID": 100800,
+  "SidewaysCard": false,
+  "CustomDeck": {
+    "1008": {
+      "FaceURL": "https://steamusercontent-a.akamaihd.net/ugc/11043258913769448518/C9835D0DB5901DA42685CB5D0C5867210C085F50/",
+      "BackURL": "https://steamusercontent-a.akamaihd.net/ugc/29943767126415835/8C297F6B1221BFC3B18C0238A545AFBEEE81BCD6/",
+      "NumWidth": 1,
+      "NumHeight": 1,
+      "BackIsHidden": true,
+      "UniqueBack": false,
+      "Type": 0
+    }
+  },
+  "LuaScript": "",
+  "LuaScriptState": "",
+  "XmlUI": ""
+}

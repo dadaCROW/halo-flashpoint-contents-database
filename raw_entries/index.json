@@ -1161,6 +1161,11 @@
       "file": "DetUpgrades/UNSC_Defence_Shield.txt"
     },
     {
+      "category": "DetUpgrades",
+      "key": "The_Corps_ain_t",
+      "file": "DetUpgrades/The_Corps_ain_t.txt"
+    },
+    {
       "category": "SpecialOrders",
       "key": "Hold_The_Line_Trooper",
       "file": "SpecialOrders/Hold_The_Line_Trooper.txt"
