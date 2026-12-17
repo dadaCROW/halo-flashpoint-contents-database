@@ -1,0 +1,36 @@
+ODST Test For TTS [200 / 200]
+~ List Valid ~
+
+GUNNERY SERGEANT EDWARD BUCK [ODST LEGEND] [+45] 
+ - - Combat Knife 
+ - - MA5D Assault Rifle 
+ - - M6H2 Magnum 
+
+ODST CAPTAIN [+34] 
+ - - Fists 
+ - - M6C/SOCOM 
+
+UNSC MARINE [+18] 
+ - - Fists 
+ - - S7 Sniper Rifle 
+
+UNSC MARINE [+21] 
+ - - Fists 
+ - - M41 SPNKr 
+
+SERGEANT MAJOR AVERY JOHNSON (UNSC, ODST LEGEND) [+50] 
+ - - M11 Combat Knife 
+ - - M6G Magnum 
+ - - M90 Shotgun 
+
+ Special Order: Hot Drop (Any ODST) [+5]
+ Special Order: Target Acquired (Any UNSC) [+6]
+
+ Command Upgrade: Extra Command Die (a single round, declare before rolling command) [+1]
+
+ Fireteam Upgrade: Suppression Protocol [+5]
+ Fireteam Upgrade: Tactical Advance [+2]
+
+ Extra Weapon: CQS48 Bulldog [+5]
+
+ Extra Items: Threat Sensor x 2 [+8]
