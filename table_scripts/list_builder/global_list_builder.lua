@@ -10,15 +10,30 @@
 
 local HF_LB_DB_GUID = "7de691"
 
--- Character Trays per seat colour, in fill order (first model -> first tray).
+-- Tray slots per seat colour, in fill order (first model -> first slot).
 -- Near row first (closest to the player), then left to right from the
--- player's seat. Reorder here if you'd like a different fill order.
-local HF_LB_TRAYS = {
-    Blue  = { "764d3b", "632754", "2dc3cf", "a6edc7" },
-    Red   = { "8c862e", "ba8e87", "097c27", "b743c9" },
-    Green = {},
-    Pink  = {},
+-- player's seat. Each slot holds either a Cortana (CTI) chip or a
+-- Character Tray. Building a list turns the chips it needs into trays;
+-- Clear My Trays turns them back into chips. {x, z, tray rotation Y}
+local HF_LB_SLOTS = {
+    Blue  = { {-41.37, -20.06, 180}, {-30.36, -20.05, 180}, {-41.37, -14.26, 180}, {-30.36, -14.27, 180} },
+    Red   = { {-30.33,  20.05,   0}, {-41.35,  20.04,   0}, {-30.33,  14.25,   0}, {-41.35,  14.26,   0} },
+    Green = { { 41.39,  19.93,   0}, { 30.37,  19.93,   0}, { 41.39,  14.13,   0}, { 30.37,  14.14,   0} },
+    Pink  = { { 30.31, -20.06, 180}, { 41.32, -20.05, 180}, { 30.31, -14.27, 180}, { 41.32, -14.27, 180} },
 }
+local HF_LB_SLOT_RADIUS = 1.5       -- how close (table units) an object must be to count as "in" a slot
+local HF_LB_CHIP_BAG    = "623776"  -- infinite bag of CTI chips (used to put chips back)
+
+-- Corner LIST BUILDER buttons sit on the invisible "Point Team" display
+-- objects, just below the points text. out = which way is "below" (toward
+-- the player's edge), face = button text rotation so it reads upright.
+local HF_LB_CORNERS = {
+    Blue  = { guid = "64a0f8", out = -1, face = 180 },
+    Red   = { guid = "b1c8bd", out =  1, face =   0 },
+    Green = { guid = "691fbb", out =  1, face =   0 },
+    Pink  = { guid = "cae9f3", out = -1, face = 180 },
+}
+local HF_LB_BTN_OFFSET = 3.0        -- distance below the points text (table units)
 local HF_LB_COLOURS   = { "Blue", "Red", "Green", "Pink" }
 local HF_LB_MAX_SO    = 3      -- matches the 3 Special Order slots per player
 local HF_LB_SPAWN_GAP = 0.6    -- seconds between tray spawns (keeps loading smooth)
@@ -327,12 +342,6 @@ end
 
 function hfLBPanelsXml()
     local parts = {}
-    table.insert(parts, [[
-    <Button id="hfLBOpen" text="LIST BUILDER" onClick="hfLBToggle"
-        rectAlignment="UpperLeft" offsetXY="]] .. (TOPBAR_X + 10) .. [[ ]] .. (TOPBAR_Y - 45) .. [["
-        width="150" height="34" fontSize="16" fontStyle="Bold"
-        color="#001A1ECC" textColor="#AEEBFF" />
-]])
     for _, c in ipairs(HF_LB_COLOURS) do
         table.insert(parts, [[
     <Panel id="hfLB_]] .. c .. [[" visibility="]] .. c .. [[" active="false"
@@ -358,8 +367,13 @@ end
 
 local function hfLBSeat(player)
     local c = player and player.color
-    if c and HF_LB_TRAYS[c] then return c end
+    if c and HF_LB_SLOTS[c] then return c end
     return nil
+end
+
+local function hfLBSetPanel(c, open)
+    hfLBOpenState[c] = open
+    UI.setAttribute("hfLB_" .. c, "active", open and "true" or "false")
 end
 
 function hfLBToggle(player, value, id)
@@ -368,16 +382,12 @@ function hfLBToggle(player, value, id)
         printToColor("List Builder: take a Blue, Red, Green or Pink seat first.", player.color, {1, 0.6, 0})
         return
     end
-    hfLBOpenState[c] = not hfLBOpenState[c]
-    UI.setAttribute("hfLB_" .. c, "active", hfLBOpenState[c] and "true" or "false")
+    hfLBSetPanel(c, not hfLBOpenState[c])
 end
 
 function hfLBClose(player, value, id)
     local c = hfLBSeat(player)
-    if c then
-        hfLBOpenState[c] = false
-        UI.setAttribute("hfLB_" .. c, "active", "false")
-    end
+    if c then hfLBSetPanel(c, false) end
 end
 
 function hfLBOnText(player, value, id)
@@ -385,20 +395,124 @@ function hfLBOnText(player, value, id)
     if c then hfLBText[c] = value end
 end
 
-local function hfLBTrayObjects(c)
+-- ---------- corner buttons ----------
+
+local function hfLBCornerClick(corner, playerColor)
+    if playerColor ~= corner then
+        printToColor("List Builder: this is " .. corner .. "'s List Builder. Sit at " .. corner ..
+            " to use it, or use the button at your own corner.", playerColor, {1, 0.6, 0})
+        return
+    end
+    hfLBSetPanel(corner, not hfLBOpenState[corner])
+end
+function hfLBCornerBlue(obj, playerColor)  hfLBCornerClick("Blue",  playerColor) end
+function hfLBCornerRed(obj, playerColor)   hfLBCornerClick("Red",   playerColor) end
+function hfLBCornerGreen(obj, playerColor) hfLBCornerClick("Green", playerColor) end
+function hfLBCornerPink(obj, playerColor)  hfLBCornerClick("Pink",  playerColor) end
+
+function hfLBCreateCornerButtons()
+    for _, c in ipairs(HF_LB_COLOURS) do
+        local k = HF_LB_CORNERS[c]
+        local o = k and getObjectFromGUID(k.guid)
+        if o then
+            local p  = o.getPosition()
+            local lp = o.positionToLocal({ p.x, p.y + 0.15, p.z + k.out * HF_LB_BTN_OFFSET })
+            o.createButton({
+                click_function = "hfLBCorner" .. c,
+                function_owner = Global,
+                label          = "LIST BUILDER",
+                tooltip        = "Paste your army list to build your team",
+                position       = { lp.x, lp.y, lp.z },
+                rotation       = { 0, k.face - o.getRotation().y, 0 },
+                width          = 1500,
+                height         = 300,
+                font_size      = 200,
+                color          = { 0.0, 0.10, 0.12, 0.95 },
+                hover_color    = { 0.0, 0.22, 0.26, 1 },
+                press_color    = { 0.0, 0.35, 0.40, 1 },
+                font_color     = { 0.68, 0.92, 1, 1 },
+            })
+        end
+    end
+end
+
+-- ---------- slots: CTI chip <-> Character Tray ----------
+
+local function hfLBIsChip(o) return string.find(o.getName() or "", "Cortana Tactical Imprint", 1, true) ~= nil end
+local function hfLBIsTray(o) return (o.getName() or "") == "Character Tray" end
+
+-- What sits in each of a colour's slots: { slot = {x,z,rot}, tray = obj|nil, chip = obj|nil }
+local function hfLBScanSlots(c)
     local out = {}
-    for _, g in ipairs(HF_LB_TRAYS[c] or {}) do
-        local t = getObjectFromGUID(g)
-        if t then table.insert(out, t) end
+    for i, s in ipairs(HF_LB_SLOTS[c] or {}) do out[i] = { slot = s } end
+    for _, o in ipairs(getObjects()) do
+        local isTray, isChip = hfLBIsTray(o), hfLBIsChip(o)
+        if (isTray or isChip) and not o.isDestroyed() then
+            local p = o.getPosition()
+            for i, s in ipairs(HF_LB_SLOTS[c] or {}) do
+                local dx, dz = p.x - s[1], p.z - s[2]
+                if dx * dx + dz * dz <= HF_LB_SLOT_RADIUS * HF_LB_SLOT_RADIUS then
+                    if isTray then out[i].tray = o elseif not out[i].tray then out[i].chip = o end
+                end
+            end
+        end
     end
     return out
+end
+
+-- Swap a CTI chip for the Character Tray it carries; cb(tray) once the tray has loaded.
+local function hfLBChipToTray(chip, slot, cb)
+    local ok, json = pcall(function() return chip.call("hfLBGetTrayJSON") end)
+    if not ok or type(json) ~= "string" or json == "" then return false end
+    local p = chip.getPosition()
+    chip.destruct()
+    spawnObjectJSON({
+        json = json,
+        position = { slot[1], p.y + 0.05, slot[2] },
+        rotation = { 0, slot[3], 0 },
+        callback_function = function(tray)
+            tray.setLock(true)
+            Wait.frames(function() if cb then cb(tray) end end, 20)
+        end,
+    })
+    return true
+end
+
+-- Put a fresh CTI chip back in a slot (from the infinite CTI bag).
+local function hfLBChipToSlot(slot, y)
+    local bag = getObjectFromGUID(HF_LB_CHIP_BAG)
+    if not bag then return false end
+    bag.takeObject({
+        position = { slot[1], (y or 0.8) + 0.1, slot[2] },
+        rotation = { 0, slot[3], 0 },
+        smooth = false,
+    })
+    return true
 end
 
 function hfLBClearTrays(player, value, id)
     local c = hfLBSeat(player)
     if not c then return end
-    for _, t in ipairs(hfLBTrayObjects(c)) do t.call("hfLBClear", { color = c }) end
-    printToColor("List Builder: cleared your Character Trays.", c, {0.6, 0.9, 1})
+    local n, noBag = 0, false
+    for _, e in ipairs(hfLBScanSlots(c)) do
+        local tray = e.tray
+        if tray then
+            n = n + 1
+            pcall(function() tray.call("hfLBClear", { color = c }) end)
+            local y = tray.getPosition().y
+            Wait.frames(function()
+                if not tray.isDestroyed() then tray.destruct() end
+                if not hfLBChipToSlot(e.slot, y) then noBag = true end
+            end, 15)
+        end
+    end
+    Wait.frames(function()
+        if noBag then
+            printToColor("List Builder: cleared your trays, but the CTI chip bag (" .. HF_LB_CHIP_BAG .. ") is missing, so no chips were put back.", c, {1, 0.6, 0})
+        else
+            printToColor("List Builder: cleared " .. n .. " Character Tray(s) back to CTI chips.", c, {0.6, 0.9, 1})
+        end
+    end, 20)
 end
 
 -- Notebook fallback: a tab titled "List Builder <Colour>" (or just "List Builder").
@@ -418,7 +532,7 @@ function hfLBEnsureNotebookTabs()
     local ok, tabs = pcall(function() return Notes.getNotebookTabs() end)
     if not ok or type(tabs) ~= "table" then return end
     for _, c in ipairs(HF_LB_COLOURS) do
-        if #(HF_LB_TRAYS[c] or {}) > 0 then
+        do
             local found = false
             for _, t in ipairs(tabs) do
                 if hfLBNorm(t.title) == hfLBNorm("List Builder " .. c) then found = true end
@@ -449,40 +563,71 @@ function hfLBBuild(player, value, id)
     end
     local res = hfLBResolve(cat, list)
 
-    -- free trays for this colour
-    local free = {}
-    for _, t in ipairs(hfLBTrayObjects(c)) do
-        if t.call("hfLBIsFree") then table.insert(free, t) end
+    -- usable slots for this colour: empty trays first-come, chips get converted
+    local slots = hfLBScanSlots(c)
+    local usable, occupied = {}, 0
+    for _, e in ipairs(slots) do
+        if e.tray then
+            local ok, free = pcall(function() return e.tray.call("hfLBIsFree") end)
+            if ok and free then table.insert(usable, e) else occupied = occupied + 1 end
+        elseif e.chip then
+            table.insert(usable, e)
+        end
     end
-    if #hfLBTrayObjects(c) == 0 then
-        broadcastToColor("List Builder: no Character Trays are set up for " .. c .. " yet.", c, {1, 0.3, 0.3})
-        return
-    end
-    if #res.models > #free then
-        broadcastToColor("List Builder: this list has " .. #res.models .. " models but only " .. #free ..
-            " of your Character Trays are empty. Press Clear My Trays, then Build Team again.", c, {1, 0.3, 0.3})
+    if #res.models > #usable then
+        local msg = "List Builder: this list has " .. #res.models .. " models but only " .. #usable ..
+            " of your " .. #slots .. " tray slots are free"
+        if occupied > 0 then msg = msg .. ". Press Clear My Trays, then Build Team again." else msg = msg .. "." end
+        broadcastToColor(msg, c, {1, 0.3, 0.3})
         return
     end
 
-    -- spawn: one model per tray, staggered
+    -- spawn: one model per slot, staggered. Chips become trays first.
     local delay = 0
     local dbPts = 0
+    local soHolder = {}   -- the tray that will receive the Special Orders
     for i, r in ipairs(res.models) do
-        local tray = free[i]
+        local e = usable[i]
         local nick = r.card.raw
         dbPts = dbPts + r.card.points
-        Wait.time(function() tray.call("hfLBSpawnModel", { color = c, nickname = nick }) end, delay)
+        local spawnOn = function(tray)
+            if i == 1 then soHolder.tray = tray end
+            tray.call("hfLBSpawnModel", { color = c, nickname = nick })
+        end
+        if e.tray then
+            if i == 1 then soHolder.tray = e.tray end
+            Wait.time(function() spawnOn(e.tray) end, delay)
+        else
+            Wait.time(function()
+                if not hfLBChipToTray(e.chip, e.slot, spawnOn) then
+                    printToColor("  x Couldn't open the CTI chip for " .. r.card.display .. " (old chip script?)", c, {1, 0.4, 0.4})
+                end
+            end, delay)
+        end
         delay = delay + HF_LB_SPAWN_GAP
     end
-    local soTray = free[1] or hfLBTrayObjects(c)[1]
+    if #res.models == 0 then
+        -- Special Orders only: use any tray we already have, or open the first chip
+        for _, e in ipairs(slots) do if e.tray then soHolder.tray = e.tray break end end
+        if not soHolder.tray and usable[1] and usable[1].chip then
+            hfLBChipToTray(usable[1].chip, usable[1].slot, function(t) soHolder.tray = t end)
+        end
+    end
     local soCount = 0
+    local soDelay = delay + 1.0
     for _, r in ipairs(res.orders) do
         if soCount < HF_LB_MAX_SO then
             soCount = soCount + 1
             local nick = r.card.raw
             dbPts = dbPts + r.card.points
-            Wait.time(function() soTray.call("hfLBSpawnSpecialOrder", { color = c, nickname = nick }) end, delay)
-            delay = delay + 0.3
+            Wait.time(function()
+                Wait.condition(
+                    function() soHolder.tray.call("hfLBSpawnSpecialOrder", { color = c, nickname = nick }) end,
+                    function() return soHolder.tray ~= nil and not soHolder.tray.isDestroyed() end,
+                    15,
+                    function() printToColor("  x Special Order " .. nick .. " timed out (no tray ready).", c, {1, 0.4, 0.4}) end)
+            end, soDelay)
+            soDelay = soDelay + 0.3
         end
     end
 
