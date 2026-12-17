@@ -30,3 +30,5 @@ Test list: `test_lists/odst_test_for_tts.txt`. It has 5 models, Special Orders, 
 - **Fireteam Upgrades = Det Upgrades.** These lines match DetUpgrades and spawn in the player's Det Upgrade zones (max 3). Their `det=` tag sets the detachment. When a list has Fireteam Upgrades, each model card spawns with its `detpts` value for that detachment.
 - **Command Upgrades** match the colour's Command bag by name. The note in the app's brackets is compared with the bag card's description, for example "Extra Command Die (a single round…)" matches "Extra Command Die (1-time Use)".
 - **Extra Weapons / Extra Items** (including "x 2") spawn in a row just above the top row of trays (`HF_LB_LOOSE_GAP`). The player moves each one onto the right model.
+- **More than 9 models:** the first 9 load. A warning names the rest and tells the player to take CTI chips from the Cortana Tactical Imprint Dispenser and add those models by hand.
+- **Clear My Trays** also empties the paste box. The Notebook tab is left alone.

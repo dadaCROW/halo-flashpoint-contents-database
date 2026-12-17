@@ -711,6 +711,9 @@ end
 function hfLBClearTrays(player, value, id)
     local c = hfLBSeat(player)
     if not c then return end
+    -- empty the paste box too, ready for the next list
+    hfLBText[c] = ""
+    UI.setAttribute("hfLBInput_" .. c, "text", "")
     local n, noBag = 0, false
     for i, e in ipairs(hfLBScanSlots(c)) do
         local tray = e.tray
@@ -799,10 +802,10 @@ function hfLBBuild(player, value, id)
         return
     end
     local res = hfLBResolve(cat, list)
-    if #res.models > #HF_LB_SLOTS[c] then
-        broadcastToColor("List Builder: this list has " .. #res.models .. " models; the table has room for " ..
-            #HF_LB_SLOTS[c] .. " trays per player.", c, {1, 0.3, 0.3})
-        return
+    -- more models than tray spots: build the first ones, the rest are added by hand
+    local overflow = {}
+    while #res.models > #HF_LB_SLOTS[c] do
+        table.insert(overflow, 1, table.remove(res.models))
     end
 
     -- pick slots in fill order: free trays, CTI chips (core), or clear empty spots (extra)
@@ -921,6 +924,13 @@ function hfLBBuild(player, value, id)
     if #cmds > 0 then summary = summary .. ", " .. #cmds .. " Command Upgrades" end
     if #res.loose > 0 then summary = summary .. ", " .. #res.loose .. " extra weapons/items" end
     broadcastToColor("List Builder: building \"" .. title .. "\" - " .. summary .. ".", c, {0.4, 1, 0.4})
+    if #overflow > 0 then
+        local names = {}
+        for _, r in ipairs(overflow) do table.insert(names, r.card.display) end
+        broadcastToColor("List Builder WARNING: this list has " .. (#res.models + #overflow) .. " models, but only " ..
+            #HF_LB_SLOTS[c] .. " trays fit. Take a CTI chip from the Cortana Tactical Imprint Dispenser for each extra model, " ..
+            "place it in a clear spot, and add these by hand: " .. table.concat(names, ", ") .. ".", c, {1, 0.6, 0})
+    end
     if res.det then
         printToColor("  Fireteam: " .. res.det .. " (model points use the " .. res.det .. " values)", c, {0.6, 0.9, 1})
     end
@@ -962,6 +972,7 @@ function hfLBBuild(player, value, id)
     end
     if list.points then
         printToColor("  List total " .. list.points.used .. " / " .. list.points.total ..
-            " pts  |  mod card total " .. dbPts .. " pts", c, {0.6, 0.9, 1})
+            " pts  |  mod card total " .. dbPts .. " pts" ..
+            ((#overflow > 0) and (" (not counting the " .. #overflow .. " model(s) to add by hand)") or ""), c, {0.6, 0.9, 1})
     end
 end
