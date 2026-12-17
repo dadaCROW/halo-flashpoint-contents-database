@@ -34,3 +34,34 @@ end
 function hfLBClear(params)
     returnContents(nil, resolveColour(params and params.color), false)
 end
+
+-- Fireteam (Det) Upgrades: same as picking them in the Det Upgrades menu and
+-- pressing Done - they land in this colour's Det Upgrade zones.
+function hfLBSpawnDetUpgrades(params)
+    activePlayerColour = resolveColour(params and params.color)
+    altDetSelected = {}
+    for _, n in ipairs(params.nicknames or {}) do altDetSelected[n] = true end
+    pcall(function() hfDetZones(true) end)
+    onAltDetDone(nil, activePlayerColour, false)
+    return true
+end
+
+-- Command Upgrades: same as the Command menu + Done (taken from the Command bag).
+function hfLBSpawnCommandUpgrades(params)
+    activePlayerColour = resolveColour(params and params.color)
+    altCommandSelected = {}
+    for _, n in ipairs(params.nicknames or {}) do altCommandSelected[n] = true end
+    onAltCommandDone(nil, activePlayerColour, false)
+    return true
+end
+
+-- Extra Weapons / Extra Items: spawned loose at a world position (just above
+-- the trays) for the player to drag onto the right model. Tracked by this
+-- tray, so Clear Contents / Clear My Trays removes them too.
+function hfLBSpawnLoose(params)
+    activePlayerColour = resolveColour(params and params.color)
+    local p = params.position
+    spawnFromDBWorld(params.category, params.nickname,
+        { position = { x = p[1], y = p[2], z = p[3] }, rotation = params.rotation }, params.bagIndex or 3)
+    return true
+end

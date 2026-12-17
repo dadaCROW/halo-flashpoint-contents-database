@@ -10,19 +10,40 @@
 
 local HF_LB_DB_GUID = "7de691"
 
--- Tray slots per seat colour, in fill order (first model -> first slot).
--- Near row first (closest to the player), then left to right from the
--- player's seat. Each slot holds either a Cortana (CTI) chip or a
--- Character Tray. Building a list turns the chips it needs into trays;
--- Clear My Trays turns them back into chips. {x, z, tray rotation Y}
-local HF_LB_SLOTS = {
-    Blue  = { {-41.37, -20.06, 180}, {-30.36, -20.05, 180}, {-41.37, -14.26, 180}, {-30.36, -14.27, 180} },
-    Red   = { {-30.33,  20.05,   0}, {-41.35,  20.04,   0}, {-30.33,  14.25,   0}, {-41.35,  14.26,   0} },
-    Green = { { 41.39,  19.93,   0}, { 30.37,  19.93,   0}, { 41.39,  14.13,   0}, { 30.37,  14.14,   0} },
-    Pink  = { { 30.31, -20.06, 180}, { 41.32, -20.05, 180}, { 30.31, -14.27, 180}, { 41.32, -14.27, 180} },
+-- Tray grid per seat colour. cols = column X positions (column 1, 2, 3),
+-- rows = row Z positions (row 1 = top row as the player sees it, row 2,
+-- row 3 = the new row under the original four). rot = tray rotation Y.
+-- Column 3 always goes on the side toward the middle of the table (for Red
+-- and Pink the player's right side holds the dice tray).
+-- Spacing matches the original four trays: 11.01 between columns, 5.8 between rows.
+local HF_LB_GRID = {
+    Blue  = { cols = { -41.37, -30.36, -19.35 }, rows = { -14.26, -20.06, -25.86 }, rot = 180 },
+    Red   = { cols = { -30.33, -41.35, -19.32 }, rows = {  14.25,  20.05,  25.85 }, rot =   0 },
+    Green = { cols = {  41.39,  30.37,  19.36 }, rows = {  14.13,  19.93,  25.73 }, rot =   0 },
+    Pink  = { cols = {  30.31,  41.32,  19.30 }, rows = { -14.27, -20.06, -25.86 }, rot = 180 },
 }
+-- Fill order as {column, row}. 1-4 = the original four (CTI chips live here),
+-- 5-6 = the row under them, 7-9 = column 3, top to bottom.
+local HF_LB_FILL = { {1,2}, {2,2}, {1,1}, {2,1}, {1,3}, {2,3}, {3,1}, {3,2}, {3,3} }
+local HF_LB_CORE_SLOTS  = 4         -- slots that hold a CTI chip when empty
 local HF_LB_SLOT_RADIUS = 1.5       -- how close (table units) an object must be to count as "in" a slot
 local HF_LB_CHIP_BAG    = "623776"  -- infinite bag of CTI chips (used to put chips back)
+local HF_LB_TRAY_SIZE   = { 9.6, 5.2 }  -- footprint checked for clutter before an extra tray spawns (x, z)
+
+-- Extra Weapons / Extra Items spawn in a row just above the top row of trays.
+local HF_LB_LOOSE_GAP   = 4.2       -- distance from the top row's centre
+local HF_LB_LOOSE_STEP  = 2.6       -- spacing between the loose cards/tokens
+
+-- Command Upgrade bag per colour (same bags the Character Tray menu uses).
+local HF_LB_COMMAND_BAGS = { Blue = "c90091", Red = "d537c3", Green = "fd2e23", Pink = "121525" }
+local HF_LB_MAX_DET = 3
+
+local HF_LB_SLOTS = {}
+for colour, g in pairs(HF_LB_GRID) do
+    local list = {}
+    for i, f in ipairs(HF_LB_FILL) do list[i] = { g.cols[f[1]], g.rows[f[2]], g.rot } end
+    HF_LB_SLOTS[colour] = list
+end
 
 -- Corner LIST BUILDER buttons sit on the invisible "Point Team" display
 -- objects, just below the points text. out = which way is "below" (toward
@@ -140,6 +161,24 @@ end
 
 -- ---------- catalogue from the Contents Database ----------
 
+local function hfLBTag(gm, key)
+    if type(gm) ~= "string" then return nil end
+    local v = string.match("|" .. gm .. "|", "|" .. key .. "=([^|]*)|")
+    if v then v = hfLBTrim(v) end
+    if v == "" then return nil end
+    return v
+end
+
+local function hfLBSimple(jsonStr, catName)
+    local raw = hfLBJsonField(jsonStr, "Nickname")
+    if not raw then return nil end
+    local flat = string.gsub(hfLBUnescape(raw), "\n", " ")
+    local desc = hfLBUnescape(hfLBJsonField(jsonStr, "Description"))
+    local gm = hfLBUnescape(hfLBJsonField(jsonStr, "GMNotes"))
+    return { raw = raw, display = flat, full = hfLBNorm(flat), points = hfLBPoints(desc),
+             det = hfLBTag(gm, "det"), cat = catName }
+end
+
 local function hfLBCatalogue()
     local dbObj = getObjectFromGUID(HF_LB_DB_GUID)
     if not dbObj then return nil, "Contents Database object not found." end
@@ -148,7 +187,7 @@ local function hfLBCatalogue()
     if not ready or type(db) ~= "table" then
         return nil, "Contents Database is still loading - try again in a moment."
     end
-    local cat = { models = {}, orders = {} }
+    local cat = { models = {}, orders = {}, dets = {}, weapons = {}, items = {}, commands = {} }
     for _, jsonStr in pairs(db["ModelCards"] or {}) do
         local raw = hfLBJsonField(jsonStr, "Nickname")
         if raw then
@@ -162,32 +201,65 @@ local function hfLBCatalogue()
                 variant = string.sub(flat, p + 1, (q or (#flat + 1)) - 1)
             end
             local desc = hfLBUnescape(hfLBJsonField(jsonStr, "Description"))
+            local gm = hfLBUnescape(hfLBJsonField(jsonStr, "GMNotes"))
             table.insert(cat.models, {
                 raw = raw, display = flat, base = hfLBNorm(base), full = hfLBNorm(flat),
                 variant = variant, points = hfLBPoints(desc), faction = hfLBFaction(desc),
+                det = hfLBTag(gm, "det"), detpts = tonumber(hfLBTag(gm, "detpts") or ""),
             })
         end
     end
-    for _, jsonStr in pairs(db["SpecialOrders"] or {}) do
-        local raw = hfLBJsonField(jsonStr, "Nickname")
-        if raw then
-            local nick = hfLBUnescape(raw)
-            local desc = hfLBUnescape(hfLBJsonField(jsonStr, "Description"))
-            table.insert(cat.orders, { raw = raw, display = nick, full = hfLBNorm(nick), points = hfLBPoints(desc) })
+    local function add(dst, catName)
+        for _, jsonStr in pairs(db[catName] or {}) do
+            local e = hfLBSimple(jsonStr, catName)
+            if e then table.insert(dst, e) end
         end
     end
+    add(cat.orders, "SpecialOrders")
+    add(cat.dets, "DetUpgrades")
+    add(cat.weapons, "WeaponUpgrades")
+    add(cat.items, "Items")
+    add(cat.items, "Items_Equipment")
     return cat
+end
+
+-- Command Upgrades come from the colour's Command bag (that's what the tray spawns).
+local function hfLBCommandCatalogue(c)
+    local out = {}
+    local bag = getObjectFromGUID(HF_LB_COMMAND_BAGS[c] or "")
+    if not bag then return out end
+    for _, e in ipairs(bag.getObjects() or {}) do
+        local nick = e.nickname or e.name or ""
+        local base = string.gsub(nick, "%s*%b()%s*$", "")
+        table.insert(out, { raw = nick, display = nick, full = hfLBNorm(nick), base = hfLBNorm(base),
+            desc = hfLBNorm(e.description or ""), points = hfLBPoints(e.description or "") })
+    end
+    return out
 end
 
 -- ---------- list parsing ----------
 
-local HF_LB_SKIPPED_KEYS = {
-    ["extra weapon"] = "Extra Weapon", ["extra weapons"] = "Extra Weapon",
-    ["extra item"] = "Extra Item",     ["extra items"]   = "Extra Item",
+local HF_LB_KEYS = {
+    ["special order"] = "orders",     ["special orders"] = "orders",
+    ["fireteam upgrade"] = "dets",    ["fireteam upgrades"] = "dets",
+    ["det upgrade"] = "dets",         ["det upgrades"] = "dets",
+    ["detachment upgrade"] = "dets",  ["detachment upgrades"] = "dets",
+    ["command upgrade"] = "commands", ["command upgrades"] = "commands",
+    ["extra weapon"] = "weapons",     ["extra weapons"] = "weapons",
+    ["extra item"] = "items",         ["extra items"] = "items",
 }
 
+-- "Threat Sensor x 2" -> "Threat Sensor", 2
+local function hfLBCount(name)
+    if #name > 200 then return name, 1 end
+    local n, cnt = string.match(name, "^(.-)%s*[xX]%s*(%d+)$")
+    if n then return hfLBTrim(n), tonumber(cnt) end
+    return name, 1
+end
+
 function hfLBParse(text)
-    local list = { name = nil, points = nil, models = {}, orders = {}, skipped = {}, unknown = {} }
+    local list = { name = nil, points = nil, models = {}, orders = {}, dets = {}, commands = {},
+                   weapons = {}, items = {}, unknown = {} }
     local current = nil
     text = string.gsub(text or "", "\r", "")
     for _, rawLine in ipairs(hfLBLines(text)) do
@@ -207,12 +279,20 @@ function hfLBParse(text)
                 local pts = tonumber(string.match(line, "%[%s*%+?(%d+)%s*%]"))
                 if key then
                     current = nil
-                    local k = hfLBNorm(key)
+                    local bucket = HF_LB_KEYS[hfLBNorm(key)]
                     local name = hfLBTrim(string.gsub(rest, "%[%s*%+?%d+%s*%]", ""))
-                    if k == "special order" or k == "special orders" then
-                        table.insert(list.orders, { name = name, points = pts, line = line })
-                    elseif HF_LB_SKIPPED_KEYS[k] then
-                        table.insert(list.skipped, line)
+                    if bucket == "weapons" or bucket == "items" then
+                        -- "Frag Grenade, Threat Sensor x 2" -> one entry per name
+                        local parts = {}
+                        for piece in string.gmatch(name, "[^,]+") do table.insert(parts, hfLBTrim(piece)) end
+                        for _, piece in ipairs(parts) do
+                            local n, cnt = hfLBCount(piece)
+                            if n ~= "" then
+                                table.insert(list[bucket], { name = n, count = cnt, points = (#parts == 1) and pts or nil, line = line })
+                            end
+                        end
+                    elseif bucket then
+                        table.insert(list[bucket], { name = name, points = pts, line = line })
                     else
                         table.insert(list.unknown, line)
                     end
@@ -274,7 +354,7 @@ local function hfLBModelCandidates(cat, name)
     return out
 end
 
-local function hfLBPickModel(cands, entry, faction)
+local function hfLBPickModel(cands, entry, faction, detName)
     local best, bestScore, tie = nil, -1e9, false
     for _, m in ipairs(cands) do
         local s = 0
@@ -282,31 +362,64 @@ local function hfLBPickModel(cands, entry, faction)
             s = s + (hfLBVariantMatches(m.variant, entry.weapons) and 10 or -5)
         end
         if faction and m.faction == faction then s = s + 3 end
-        if entry.points and m.points == entry.points then s = s + 1 end
+        if detName and m.det == detName then s = s + 2 end
+        local pts = (detName and m.det == detName and m.detpts) or m.points
+        if entry.points and pts == entry.points then s = s + 1 end
         if s > bestScore then best, bestScore, tie = m, s, false
         elseif s == bestScore then tie = true end
     end
     return best, tie
 end
 
-local function hfLBFindOrder(cat, name)
+-- Name lookup for Special Orders, Fireteam Upgrades, weapons and items:
+-- exact, then without a trailing "(Any Spartan)" note, then a prefix match.
+local function hfLBFindNamed(entries, name, aliases)
+    aliases = aliases or {}
     local n = hfLBNorm(name)
-    n = HF_LB_ORDER_ALIASES[n] or n
-    for _, o in ipairs(cat.orders) do if o.full == n then return o end end
-    -- drop a trailing "(Any Spartan)" style restriction note and retry
+    n = aliases[n] or n
+    for _, o in ipairs(entries) do if o.full == n then return o end end
     local short = hfLBNorm(string.gsub(name, "%s*%b()%s*$", ""))
-    short = HF_LB_ORDER_ALIASES[short] or short
-    for _, o in ipairs(cat.orders) do if o.full == short then return o end end
+    short = aliases[short] or short
+    for _, o in ipairs(entries) do if o.full == short then return o end end
     if #short < 4 then return nil end
-    for _, o in ipairs(cat.orders) do
+    for _, o in ipairs(entries) do
         if string.sub(o.full, 1, #short) == short or string.sub(short, 1, #o.full) == o.full then return o end
     end
     return nil
 end
 
+local function hfLBFindOrder(cat, name) return hfLBFindNamed(cat.orders, name, HF_LB_ORDER_ALIASES) end
+
+-- Command Upgrades: the app writes "Extra Command Die (a single round, declare
+-- before rolling command)"; the bag has "Extra Command Die (1-time Use)" whose
+-- description holds that note. Match the base name, then score the note words
+-- against each candidate's description, then the points.
+local function hfLBFindCommand(cmds, entry)
+    local name = entry.name
+    local n = hfLBNorm(name)
+    for _, c in ipairs(cmds) do if c.full == n then return c end end
+    local base = hfLBNorm(string.gsub(name, "%s*%b()%s*$", ""))
+    local note = string.match(name, "%((.*)%)%s*$")
+    local noteWords = hfLBWords(note or "")
+    local best, bestScore = nil, -1e9
+    for _, c in ipairs(cmds) do
+        if c.base == base or c.full == base then
+            local s = 0
+            local d = " " .. c.desc .. " "
+            for _, w in ipairs(noteWords) do
+                if string.find(d, " " .. w .. " ", 1, true) then s = s + 1 end
+            end
+            if entry.points and c.points == entry.points then s = s + 2 end
+            if s > bestScore then best, bestScore = c, s end
+        end
+    end
+    return best
+end
+
 -- Resolve a parsed list against the catalogue. Pure function (testable offline).
 function hfLBResolve(cat, list)
-    local res = { models = {}, orders = {}, missing = {}, guessed = {}, faction = nil }
+    local res = { models = {}, orders = {}, dets = {}, commands = {}, loose = {},
+                  missing = {}, guessed = {}, notes = {}, faction = nil, det = nil }
     -- faction hint: most common faction among models with exactly one candidate
     local votes = {}
     for _, e in ipairs(list.models) do
@@ -320,20 +433,59 @@ function hfLBResolve(cat, list)
     local top = 0
     for f, v in pairs(votes) do if v > top then res.faction, top = f, v end end
 
+    -- Fireteam Upgrades decide the detachment (ODST Corps, Hunting Party, ...)
+    local detVotes = {}
+    for _, e in ipairs(list.dets) do
+        local hit = hfLBFindNamed(cat.dets, e.name)
+        if hit then
+            table.insert(res.dets, { entry = e, card = hit, points = hit.points })
+            if hit.det then detVotes[hit.det] = (detVotes[hit.det] or 0) + 1 end
+        else
+            table.insert(res.missing, e.line)
+        end
+    end
+    top = 0
+    for d, v in pairs(detVotes) do if v > top then res.det, top = d, v end end
+
     for _, e in ipairs(list.models) do
         local cands = hfLBModelCandidates(cat, e.name)
         if #cands == 0 then
             table.insert(res.missing, e.line)
         else
-            local m, tie = hfLBPickModel(cands, e, res.faction)
-            table.insert(res.models, { entry = e, card = m })
+            local m, tie = hfLBPickModel(cands, e, res.faction, res.det)
+            local pts, detApplied = m.points, false
+            if res.det then
+                if m.det == res.det and m.detpts then
+                    pts, detApplied = m.detpts, true
+                else
+                    table.insert(res.notes, m.display .. " has no " .. res.det .. " points; using its normal " .. m.points)
+                end
+            end
+            table.insert(res.models, { entry = e, card = m, points = pts, detApplied = detApplied })
             if tie and #cands > 1 then table.insert(res.guessed, e.name .. " -> " .. m.display) end
         end
     end
     for _, o in ipairs(list.orders) do
         local hit = hfLBFindOrder(cat, o.name)
-        if hit then table.insert(res.orders, { entry = o, card = hit })
+        if hit then table.insert(res.orders, { entry = o, card = hit, points = hit.points })
         else table.insert(res.missing, o.line) end
+    end
+    for _, o in ipairs(list.commands) do
+        local hit = hfLBFindCommand(cat.commands or {}, o)
+        if hit then table.insert(res.commands, { entry = o, card = hit, points = hit.points })
+        else table.insert(res.missing, o.line) end
+    end
+    for _, bucket in ipairs({ "weapons", "items" }) do
+        for _, o in ipairs(list[bucket]) do
+            local hit = hfLBFindNamed(cat[bucket], o.name)
+            if hit then
+                for _ = 1, (o.count or 1) do
+                    table.insert(res.loose, { entry = o, card = hit, points = hit.points, kind = bucket })
+                end
+            else
+                table.insert(res.missing, o.line)
+            end
+        end
     end
     return res
 end
@@ -452,7 +604,8 @@ local function hfLBScanSlots(c)
             for i, s in ipairs(HF_LB_SLOTS[c] or {}) do
                 local dx, dz = p.x - s[1], p.z - s[2]
                 if dx * dx + dz * dz <= HF_LB_SLOT_RADIUS * HF_LB_SLOT_RADIUS then
-                    if isTray then out[i].tray = o elseif not out[i].tray then out[i].chip = o end
+                    if isTray then out[i].tray = o
+                    elseif i <= HF_LB_CORE_SLOTS and not out[i].tray then out[i].chip = o end
                 end
             end
         end
@@ -460,22 +613,86 @@ local function hfLBScanSlots(c)
     return out
 end
 
--- Swap a CTI chip for the Character Tray it carries; cb(tray) once the tray has loaded.
-local function hfLBChipToTray(chip, slot, cb)
-    local ok, json = pcall(function() return chip.call("hfLBGetTrayJSON") end)
-    if not ok or type(json) ~= "string" or json == "" then return false end
-    local p = chip.getPosition()
-    chip.destruct()
+-- Character Tray JSON, taken from a CTI chip (every chip carries one).
+local hfLBTrayTemplate = nil
+
+function hfLBCacheTemplate()
+    if hfLBTrayTemplate then return true end
+    for _, o in ipairs(getObjects()) do
+        if hfLBIsChip(o) and not o.isDestroyed() then
+            local ok, json = pcall(function() return o.call("hfLBGetTrayJSON") end)
+            if ok and type(json) == "string" and json ~= "" then hfLBTrayTemplate = json return true end
+        end
+    end
+    return false
+end
+
+-- No chips left on the table: borrow one from the CTI bag, read it, remove it.
+local function hfLBTemplateFromBag(cb)
+    local bag = getObjectFromGUID(HF_LB_CHIP_BAG)
+    if not bag then cb(false) return end
+    bag.takeObject({
+        position = { 0, -20, 0 }, smooth = false,
+        callback_function = function(o)
+            local ok, json = pcall(function() return o.call("hfLBGetTrayJSON") end)
+            if ok and type(json) == "string" and json ~= "" then hfLBTrayTemplate = json end
+            o.destruct()
+            cb(hfLBTrayTemplate ~= nil)
+        end,
+    })
+end
+
+local function hfLBSpawnTray(json, slot, y, cb)
     spawnObjectJSON({
         json = json,
-        position = { slot[1], p.y + 0.05, slot[2] },
+        position = { slot[1], y or 0.85, slot[2] },
         rotation = { 0, slot[3], 0 },
         callback_function = function(tray)
             tray.setLock(true)
             Wait.frames(function() if cb then cb(tray) end end, 20)
         end,
     })
+end
+
+-- Swap a CTI chip for the Character Tray it carries; cb(tray) once the tray has loaded.
+local function hfLBChipToTray(chip, slot, cb)
+    local ok, json = pcall(function() return chip.call("hfLBGetTrayJSON") end)
+    if not ok or type(json) ~= "string" or json == "" then return false end
+    hfLBTrayTemplate = hfLBTrayTemplate or json
+    local p = chip.getPosition()
+    chip.destruct()
+    hfLBSpawnTray(json, slot, p.y + 0.05, cb)
     return true
+end
+
+-- Is anything already sitting where an extra tray would go? Ignores zones,
+-- hand areas, the table and anything huge (boards/mats), plus objects
+-- hidden under the table. Returns the name of the first blocker, or nil.
+local function hfLBSlotBlocked(slot)
+    local hits = Physics.cast({
+        origin = { slot[1], 10, slot[2] }, direction = { 0, -1, 0 }, type = 3,
+        size = { HF_LB_TRAY_SIZE[1], 19.6, HF_LB_TRAY_SIZE[2] }, max_distance = 0.1,
+    })
+    for _, h in ipairs(hits or {}) do
+        local o = h.hit_object
+        if o and not o.isDestroyed() then
+            local t = o.type or o.tag or ""
+            local ignore = (t == "Scripting" or t == "Hand" or t == "Fog" or t == "Surface" or t == "Table"
+                or t == "ScriptingTrigger" or t == "HandTrigger" or t == "FogOfWarTrigger")
+            if not ignore then
+                local ok, b = pcall(function() return o.getBounds() end)
+                if ok and b and b.size and (b.size.x > 25 or b.size.z > 25) then ignore = true end
+                if o.getPosition().y < 0.3 then ignore = true end
+                if hfLBIsTray(o) or hfLBIsChip(o) then ignore = true end
+            end
+            if not ignore then
+                local n = o.getName() or ""
+                if n == "" then n = t end
+                return hfLBTrim(string.gsub(string.gsub(n, "%b[]", ""), "\n", " "))
+            end
+        end
+    end
+    return nil
 end
 
 -- Put a fresh CTI chip back in a slot (from the infinite CTI bag).
@@ -490,11 +707,12 @@ local function hfLBChipToSlot(slot, y)
     return true
 end
 
+-- Clear My Trays: original four go back to CTI chips, extra trays (5-9) are removed.
 function hfLBClearTrays(player, value, id)
     local c = hfLBSeat(player)
     if not c then return end
     local n, noBag = 0, false
-    for _, e in ipairs(hfLBScanSlots(c)) do
+    for i, e in ipairs(hfLBScanSlots(c)) do
         local tray = e.tray
         if tray then
             n = n + 1
@@ -502,7 +720,9 @@ function hfLBClearTrays(player, value, id)
             local y = tray.getPosition().y
             Wait.frames(function()
                 if not tray.isDestroyed() then tray.destruct() end
-                if not hfLBChipToSlot(e.slot, y) then noBag = true end
+                if i <= HF_LB_CORE_SLOTS and not e.chip then
+                    if not hfLBChipToSlot(e.slot, y) then noBag = true end
+                end
             end, 15)
         end
     end
@@ -510,7 +730,7 @@ function hfLBClearTrays(player, value, id)
         if noBag then
             printToColor("List Builder: cleared your trays, but the CTI chip bag (" .. HF_LB_CHIP_BAG .. ") is missing, so no chips were put back.", c, {1, 0.6, 0})
         else
-            printToColor("List Builder: cleared " .. n .. " Character Tray(s) back to CTI chips.", c, {0.6, 0.9, 1})
+            printToColor("List Builder: cleared " .. n .. " Character Tray(s). Your 4 CTI chips are back.", c, {0.6, 0.9, 1})
         end
     end, 20)
 end
@@ -544,6 +764,21 @@ function hfLBEnsureNotebookTabs()
     end
 end
 
+-- Where the Extra Weapons / Items go: a row just above the top row of trays,
+-- centred over columns 1 and 2.
+local function hfLBLoosePositions(c, n)
+    local g = HF_LB_GRID[c]
+    local up = (g.rows[1] - g.rows[2]) > 0 and 1 or -1
+    local z  = g.rows[1] + up * HF_LB_LOOSE_GAP
+    local mid = (g.cols[1] + g.cols[2]) / 2
+    local dir = (g.cols[2] - g.cols[1]) > 0 and 1 or -1
+    local out = {}
+    for k = 1, n do
+        out[k] = { mid + dir * (k - (n + 1) / 2) * HF_LB_LOOSE_STEP, 1.5, z }
+    end
+    return out
+end
+
 function hfLBBuild(player, value, id)
     local c = hfLBSeat(player)
     if not c then return end
@@ -555,110 +790,178 @@ function hfLBBuild(player, value, id)
     end
     local cat, err = hfLBCatalogue()
     if not cat then broadcastToColor("List Builder: " .. err, c, {1, 0.6, 0}) return end
+    cat.commands = hfLBCommandCatalogue(c)
 
     local list = hfLBParse(text)
-    if #list.models == 0 and #list.orders == 0 then
-        broadcastToColor("List Builder: no models or Special Orders found in that text.", c, {1, 0.3, 0.3})
+    if #list.models == 0 and #list.orders == 0 and #list.dets == 0 and #list.commands == 0
+        and #list.weapons == 0 and #list.items == 0 then
+        broadcastToColor("List Builder: nothing to build was found in that text.", c, {1, 0.3, 0.3})
         return
     end
     local res = hfLBResolve(cat, list)
+    if #res.models > #HF_LB_SLOTS[c] then
+        broadcastToColor("List Builder: this list has " .. #res.models .. " models; the table has room for " ..
+            #HF_LB_SLOTS[c] .. " trays per player.", c, {1, 0.3, 0.3})
+        return
+    end
 
-    -- usable slots for this colour: empty trays first-come, chips get converted
+    -- pick slots in fill order: free trays, CTI chips (core), or clear empty spots (extra)
     local slots = hfLBScanSlots(c)
-    local usable, occupied = {}, 0
-    for _, e in ipairs(slots) do
+    local usable, occupied, blocked = {}, 0, {}
+    for i, e in ipairs(slots) do
+        if #usable >= #res.models then break end
         if e.tray then
             local ok, free = pcall(function() return e.tray.call("hfLBIsFree") end)
             if ok and free then table.insert(usable, e) else occupied = occupied + 1 end
         elseif e.chip then
             table.insert(usable, e)
+        elseif i > HF_LB_CORE_SLOTS then
+            local b = hfLBSlotBlocked(e.slot)
+            if b then table.insert(blocked, "tray spot " .. i .. " (" .. b .. ")")
+            else e.new = true; table.insert(usable, e) end
         end
     end
-    if #res.models > #usable then
-        local msg = "List Builder: this list has " .. #res.models .. " models but only " .. #usable ..
-            " of your " .. #slots .. " tray slots are free"
-        if occupied > 0 then msg = msg .. ". Press Clear My Trays, then Build Team again." else msg = msg .. "." end
+    if #usable < #res.models then
+        local msg = "List Builder: this list has " .. #res.models .. " models but only " .. #usable .. " tray spots are free."
+        if occupied > 0 then msg = msg .. " Press Clear My Trays first." end
+        if #blocked > 0 then msg = msg .. " Move what's in the way: " .. table.concat(blocked, ", ") .. "." end
         broadcastToColor(msg, c, {1, 0.3, 0.3})
         return
     end
+    local needNew = false
+    for _, e in ipairs(usable) do if e.new then needNew = true end end
+    if needNew and not hfLBTrayTemplate and not hfLBCacheTemplate() then
+        -- every chip is already a tray: read the tray from the CTI bag, then retry
+        hfLBTemplateFromBag(function(ok)
+            if ok then hfLBBuild(player, value, id)
+            else broadcastToColor("List Builder: couldn't find a CTI chip to copy the Character Tray from.", c, {1, 0.3, 0.3}) end
+        end)
+        return
+    end
 
-    -- spawn: one model per slot, staggered. Chips become trays first.
+    -- spawn: one model per slot, staggered. Chips/empty spots become trays first.
     local delay = 0
     local dbPts = 0
-    local soHolder = {}   -- the tray that will receive the Special Orders
+    local first = {}   -- the tray that receives Special Orders, upgrades and loose cards
     for i, r in ipairs(res.models) do
         local e = usable[i]
-        local nick = r.card.raw
-        dbPts = dbPts + r.card.points
+        local nick, pts = r.card.raw, r.points
+        dbPts = dbPts + pts
         local spawnOn = function(tray)
-            if i == 1 then soHolder.tray = tray end
-            tray.call("hfLBSpawnModel", { color = c, nickname = nick })
+            if i == 1 then first.tray = tray end
+            tray.call("hfLBSpawnModel", { color = c, nickname = nick, points = r.detApplied and pts or nil })
         end
         if e.tray then
-            if i == 1 then soHolder.tray = e.tray end
+            if i == 1 then first.tray = e.tray end
             Wait.time(function() spawnOn(e.tray) end, delay)
-        else
+        elseif e.chip then
             Wait.time(function()
                 if not hfLBChipToTray(e.chip, e.slot, spawnOn) then
                     printToColor("  x Couldn't open the CTI chip for " .. r.card.display .. " (old chip script?)", c, {1, 0.4, 0.4})
                 end
             end, delay)
+        else
+            Wait.time(function() hfLBSpawnTray(hfLBTrayTemplate, e.slot, 0.85, spawnOn) end, delay)
         end
         delay = delay + HF_LB_SPAWN_GAP
     end
     if #res.models == 0 then
-        -- Special Orders only: use any tray we already have, or open the first chip
-        for _, e in ipairs(slots) do if e.tray then soHolder.tray = e.tray break end end
-        if not soHolder.tray and usable[1] and usable[1].chip then
-            hfLBChipToTray(usable[1].chip, usable[1].slot, function(t) soHolder.tray = t end)
+        -- no models: use any tray we already have, or open the first chip
+        for _, e in ipairs(slots) do if e.tray then first.tray = e.tray break end end
+        if not first.tray then
+            for _, e in ipairs(slots) do
+                if e.chip then hfLBChipToTray(e.chip, e.slot, function(t) first.tray = t end) break end
+            end
         end
     end
+
+    -- everything else goes through the first tray, one step at a time
+    local step = delay + 1.0
+    local function later(fn)
+        local at = step
+        step = step + 0.35
+        Wait.time(function()
+            Wait.condition(function() fn(first.tray) end,
+                function() return first.tray ~= nil and not first.tray.isDestroyed() end,
+                15,
+                function() printToColor("  x List Builder timed out waiting for a Character Tray.", c, {1, 0.4, 0.4}) end)
+        end, at)
+    end
+
     local soCount = 0
-    local soDelay = delay + 1.0
     for _, r in ipairs(res.orders) do
         if soCount < HF_LB_MAX_SO then
             soCount = soCount + 1
+            dbPts = dbPts + r.points
             local nick = r.card.raw
-            dbPts = dbPts + r.card.points
-            Wait.time(function()
-                Wait.condition(
-                    function() soHolder.tray.call("hfLBSpawnSpecialOrder", { color = c, nickname = nick }) end,
-                    function() return soHolder.tray ~= nil and not soHolder.tray.isDestroyed() end,
-                    15,
-                    function() printToColor("  x Special Order " .. nick .. " timed out (no tray ready).", c, {1, 0.4, 0.4}) end)
-            end, soDelay)
-            soDelay = soDelay + 0.3
+            later(function(t) t.call("hfLBSpawnSpecialOrder", { color = c, nickname = nick }) end)
         end
+    end
+    local dets = {}
+    for i, r in ipairs(res.dets) do
+        if i <= HF_LB_MAX_DET then table.insert(dets, r.card.raw); dbPts = dbPts + r.points end
+    end
+    if #dets > 0 then later(function(t) t.call("hfLBSpawnDetUpgrades", { color = c, nicknames = dets }) end) end
+    local cmds = {}
+    for _, r in ipairs(res.commands) do table.insert(cmds, r.card.raw); dbPts = dbPts + r.points end
+    if #cmds > 0 then later(function(t) t.call("hfLBSpawnCommandUpgrades", { color = c, nicknames = cmds }) end) end
+    local spots = hfLBLoosePositions(c, #res.loose)
+    for k, r in ipairs(res.loose) do
+        dbPts = dbPts + r.points
+        local args = { color = c, category = r.card.cat, nickname = r.card.raw,
+                       position = spots[k], rotation = { 0, HF_LB_GRID[c].rot, 0 },
+                       bagIndex = (r.kind == "weapons") and 2 or 3 }
+        later(function(t) t.call("hfLBSpawnLoose", args) end)
     end
 
     -- report
     local title = list.name or "List"
-    broadcastToColor("List Builder: building \"" .. title .. "\" - " .. #res.models .. " models, " .. soCount .. " Special Orders.", c, {0.4, 1, 0.4})
+    local summary = #res.models .. " models, " .. soCount .. " Special Orders"
+    if #dets > 0 then summary = summary .. ", " .. #dets .. " Fireteam Upgrades" end
+    if #cmds > 0 then summary = summary .. ", " .. #cmds .. " Command Upgrades" end
+    if #res.loose > 0 then summary = summary .. ", " .. #res.loose .. " extra weapons/items" end
+    broadcastToColor("List Builder: building \"" .. title .. "\" - " .. summary .. ".", c, {0.4, 1, 0.4})
+    if res.det then
+        printToColor("  Fireteam: " .. res.det .. " (model points use the " .. res.det .. " values)", c, {0.6, 0.9, 1})
+    end
     for _, r in ipairs(res.models) do
-        printToColor("  + " .. r.card.display .. "  [" .. r.card.points .. "]", c, {0.8, 1, 0.8})
+        printToColor("  + " .. r.card.display .. "  [" .. r.points .. "]", c, {0.8, 1, 0.8})
     end
     for i, r in ipairs(res.orders) do
         if i <= HF_LB_MAX_SO then
-            printToColor("  + Special Order: " .. r.card.display .. "  [" .. r.card.points .. "]", c, {0.8, 1, 0.8})
+            printToColor("  + Special Order: " .. r.card.display .. "  [" .. r.points .. "]", c, {0.8, 1, 0.8})
         end
+    end
+    for i, r in ipairs(res.dets) do
+        if i <= HF_LB_MAX_DET then
+            printToColor("  + Fireteam Upgrade: " .. r.card.display .. "  [" .. r.points .. "]", c, {0.8, 1, 0.8})
+        end
+    end
+    for _, r in ipairs(res.commands) do
+        printToColor("  + Command Upgrade: " .. r.card.display .. "  [" .. r.points .. "]", c, {0.8, 1, 0.8})
+    end
+    for _, r in ipairs(res.loose) do
+        printToColor("  + " .. ((r.kind == "weapons") and "Extra Weapon: " or "Extra Item: ") .. r.card.display ..
+            "  [" .. r.points .. "]  (above your trays - move it onto a model)", c, {0.8, 1, 0.8})
     end
     if #res.orders > HF_LB_MAX_SO then
         printToColor("  ! Only " .. HF_LB_MAX_SO .. " Special Orders fit; the rest were skipped.", c, {1, 0.6, 0})
     end
+    if #res.dets > HF_LB_MAX_DET then
+        printToColor("  ! Only " .. HF_LB_MAX_DET .. " Fireteam Upgrades fit; the rest were skipped.", c, {1, 0.6, 0})
+    end
+    for _, n in ipairs(res.notes) do printToColor("  ! " .. n, c, {1, 0.85, 0.3}) end
     for _, g in ipairs(res.guessed) do
         printToColor("  ? Best guess: " .. g .. " (check this one)", c, {1, 0.85, 0.3})
     end
     for _, m in ipairs(res.missing) do
         printToColor("  x Couldn't find: " .. m, c, {1, 0.4, 0.4})
     end
-    if #list.skipped > 0 then
-        printToColor("  - Not imported yet (coming in the next step): " .. #list.skipped .. " extra weapon/item lines.", c, {0.7, 0.7, 0.7})
-    end
     for _, u in ipairs(list.unknown) do
         printToColor("  - Ignored: " .. u, c, {0.7, 0.7, 0.7})
     end
     if list.points then
         printToColor("  List total " .. list.points.used .. " / " .. list.points.total ..
-            " pts  |  mod card total " .. dbPts .. " pts (models + Special Orders, no weapons/items)", c, {0.6, 0.9, 1})
+            " pts  |  mod card total " .. dbPts .. " pts", c, {0.6, 0.9, 1})
     end
 end
