@@ -36,8 +36,29 @@ local hfLBOpenState = {}  -- colour -> panel open?
 
 -- ---------- text helpers (plain finds only; long strings are safe) ----------
 
+-- Trim without patterns: TTS's Lua hits "pattern too complex" on lazy
+-- captures over long strings (a whole pasted list), so scan bytes instead.
+local function hfLBIsSpace(b)
+    return b == 32 or b == 9 or b == 10 or b == 13 or b == 11 or b == 12 or b == 160
+end
 local function hfLBTrim(s)
-    return (string.gsub(s or "", "^%s*(.-)%s*$", "%1"))
+    s = s or ""
+    local i, j = 1, #s
+    while i <= j and hfLBIsSpace(string.byte(s, i)) do i = i + 1 end
+    while j >= i and hfLBIsSpace(string.byte(s, j)) do j = j - 1 end
+    return string.sub(s, i, j)
+end
+
+-- Split into lines with plain finds (no pattern recursion on long text).
+local function hfLBLines(text)
+    local out, pos, len = {}, 1, #text
+    while pos <= len do
+        local nl = string.find(text, "\n", pos, true)
+        if not nl then table.insert(out, string.sub(text, pos)); break end
+        table.insert(out, string.sub(text, pos, nl - 1))
+        pos = nl + 1
+    end
+    return out
 end
 
 -- lower-case, real/escaped newlines -> space, apostrophes dropped,
@@ -122,7 +143,8 @@ local function hfLBCatalogue()
             local p = string.find(flat, "(", 1, true)
             if p then
                 base = string.sub(flat, 1, p - 1)
-                variant = string.match(flat, "%((.-)%)%s*$")
+                local q = string.find(flat, ")", p + 1, true)
+                variant = string.sub(flat, p + 1, (q or (#flat + 1)) - 1)
             end
             local desc = hfLBUnescape(hfLBJsonField(jsonStr, "Description"))
             table.insert(cat.models, {
@@ -153,7 +175,7 @@ function hfLBParse(text)
     local list = { name = nil, points = nil, models = {}, orders = {}, skipped = {}, unknown = {} }
     local current = nil
     text = string.gsub(text or "", "\r", "")
-    for rawLine in string.gmatch(text .. "\n", "([^\n]*)\n") do
+    for _, rawLine in ipairs(hfLBLines(text)) do
         local line = hfLBTrim(rawLine)
         if line ~= "" and string.sub(line, 1, 1) ~= "~" then
             local used, total = string.match(line, "%[%s*(%d+)%s*/%s*(%d+)%s*%]")
