@@ -314,15 +314,14 @@ function hfLBPanelsXml()
     for _, c in ipairs(HF_LB_COLOURS) do
         table.insert(parts, [[
     <Panel id="hfLB_]] .. c .. [[" visibility="]] .. c .. [[" active="false"
-        width="560" height="640" rectAlignment="MiddleCenter" color="#001A1EF2"
-        allowDragging="true" returnToOriginalPositionWhenReleased="false">
+        width="560" height="640" rectAlignment="MiddleCenter" color="#001A1EF2">
         <VerticalLayout padding="14" spacing="8" childForceExpandHeight="false">
-            <Text text="LIST BUILDER  (]] .. c .. [[)" fontSize="22" color="#7FDBFF" preferredHeight="30" />
-            <Text text="Paste a list from the Halo Flashpoint list builder, then press Build Team. Models load onto your Character Trays; Special Orders go to your Special Order slots."
-                fontSize="13" color="#CFEFFF" preferredHeight="40" horizontalOverflow="Wrap" />
-            <InputField id="hfLBInput_]] .. c .. [[" onValueChanged="hfLBOnText" lineType="MultiLineNewline"
-                characterLimit="0" fontSize="14" preferredHeight="470"
-                placeholder="Paste your list here..." colors="#0B2A30|#0F3840|#0F3840|#0B2A30" textColor="#E6F7FF" />
+            <Text text="LIST BUILDER  (]] .. c .. [[)" fontSize="22" color="#7FDBFF" preferredHeight="30" raycastTarget="false" />
+            <Text text="Click the box below and paste (Ctrl+V), then press Build Team. If the box won't take text, paste into the Notebook tab 'List Builder ]] .. c .. [[' instead and press Build Team."
+                fontSize="13" color="#CFEFFF" preferredHeight="40" horizontalOverflow="Wrap" raycastTarget="false" />
+            <InputField id="hfLBInput_]] .. c .. [[" onValueChanged="hfLBOnText" onEndEdit="hfLBOnText"
+                lineType="MultiLineNewline" interactable="true" readOnly="false"
+                fontSize="14" preferredHeight="470" placeholder="Paste your list here..." />
             <HorizontalLayout spacing="8" preferredHeight="44" childForceExpandWidth="true">
                 <Button text="Build Team" onClick="hfLBBuild" fontSize="16" fontStyle="Bold" color="#1F6B3A" textColor="#FFFFFF" />
                 <Button text="Clear My Trays" onClick="hfLBClearTrays" fontSize="16" color="#6B3A1F" textColor="#FFFFFF" />
@@ -380,12 +379,42 @@ function hfLBClearTrays(player, value, id)
     printToColor("List Builder: cleared your Character Trays.", c, {0.6, 0.9, 1})
 end
 
+-- Notebook fallback: a tab titled "List Builder <Colour>" (or just "List Builder").
+local function hfLBNotebookText(c)
+    local ok, tabs = pcall(function() return Notes.getNotebookTabs() end)
+    if not ok or type(tabs) ~= "table" then return "" end
+    local mine, shared = nil, nil
+    for _, t in ipairs(tabs) do
+        local title = hfLBNorm(t.title)
+        if title == hfLBNorm("List Builder " .. c) then mine = t.body
+        elseif title == "list builder" then shared = t.body end
+    end
+    return mine or shared or ""
+end
+
+function hfLBEnsureNotebookTabs()
+    local ok, tabs = pcall(function() return Notes.getNotebookTabs() end)
+    if not ok or type(tabs) ~= "table" then return end
+    for _, c in ipairs(HF_LB_COLOURS) do
+        if #(HF_LB_TRAYS[c] or {}) > 0 then
+            local found = false
+            for _, t in ipairs(tabs) do
+                if hfLBNorm(t.title) == hfLBNorm("List Builder " .. c) then found = true end
+            end
+            if not found then
+                pcall(function() Notes.addNotebookTab({ title = "List Builder " .. c, body = "", color = c }) end)
+            end
+        end
+    end
+end
+
 function hfLBBuild(player, value, id)
     local c = hfLBSeat(player)
     if not c then return end
     local text = hfLBText[c] or ""
+    if hfLBTrim(text) == "" then text = hfLBNotebookText(c) end
     if hfLBTrim(text) == "" then
-        broadcastToColor("List Builder: paste a list first.", c, {1, 0.6, 0})
+        broadcastToColor("List Builder: paste a list into the box (or the Notebook tab 'List Builder " .. c .. "') first.", c, {1, 0.6, 0})
         return
     end
     local cat, err = hfLBCatalogue()
