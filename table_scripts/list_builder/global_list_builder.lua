@@ -590,7 +590,12 @@ end
 
 -- ---------- slots: CTI chip <-> Character Tray ----------
 
-local function hfLBIsChip(o) return string.find(o.getName() or "", "Cortana Tactical Imprint", 1, true) ~= nil end
+local function hfLBIsChip(o)
+    -- skip the infinite CTI bag (and any bag): only chips carry hfLBGetTrayJSON
+    local t = o.type or o.tag or ""
+    if t == "Infinite" or t == "Bag" or o.getGUID() == HF_LB_CHIP_BAG then return false end
+    return string.find(o.getName() or "", "Cortana Tactical Imprint", 1, true) ~= nil
+end
 local function hfLBIsTray(o) return (o.getName() or "") == "Character Tray" end
 
 -- What sits in each of a colour's slots: { slot = {x,z,rot}, tray = obj|nil, chip = obj|nil }
