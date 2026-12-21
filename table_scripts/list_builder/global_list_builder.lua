@@ -70,7 +70,7 @@ local HF_LB_MODEL_ALIASES = {
     ["phoenix zvezda"]  = "spartan zvezda",
 }
 -- UK spellings used by the official app -> the mod's spelling (whole words)
-local HF_LB_SPELLING = { honour = "honor", armour = "armor", colour = "color" }
+local HF_LB_SPELLING = { honour = "honor", armour = "armor", colour = "color", ungoy = "unggoy" }
 local HF_LB_ORDER_ALIASES = {
 }
 
@@ -439,15 +439,26 @@ local function hfLBOnCard(m, w)
     return false
 end
 
+-- exact name (or name without a trailing "(Any Unggoy)" note) only
+local function hfLBExact(entries, name)
+    local n = hfLBNorm(name)
+    local short = hfLBNorm(string.gsub(name, "%s*%b()%s*$", ""))
+    for _, o in ipairs(entries) do if o.full == n or o.full == short then return o end end
+    return nil
+end
+
 local function hfLBWeaponExtras(cat, e, m, pts, res)
     local out, cost = {}, 0
     for _, w in ipairs(e.weapons or {}) do
         if not hfLBOnCard(m, w) then
-            local n = hfLBNorm(w)
-            local hit = nil
-            for _, o in ipairs(cat.weapons) do if o.full == n then hit = o break end end
-            if not hit then hit = hfLBFindNamed(cat.weapons, w) end
-            if hit then table.insert(out, hit); cost = cost + (hit.points or 0) end
+            local hit = hfLBExact(cat.weapons, w)
+            local so = (not hit) and hfLBExact(cat.orders, w) or nil
+            local it = (not hit and not so) and hfLBExact(cat.items, w) or nil
+            if not hit and not so and not it then hit = hfLBFindNamed(cat.weapons, w) end
+            if hit then table.insert(out, hit); cost = cost + (hit.points or 0)
+            elseif so then table.insert(res.orders, { entry = { name = w, line = w }, card = so, points = so.points })
+            elseif it then table.insert(res.loose, { entry = { name = w, line = w }, card = it, points = it.points, kind = "items" })
+            end
         end
     end
     if #out > 0 and e.points and pts and e.points <= pts then

@@ -1,0 +1,14 @@
+Covenant Test [200 / 200]
+~ List Valid ~
+
+SANGHEILI HONOUR GUARD [+56] 
+ - - Fuel Rod Gun 
+
+UNGGOY CONSCRIPT [+20] 
+ - - Plasma Pistol 
+ - - Unggoy Plasma Grenade Assault! 
+
+UNGGOY ASSAULT [+20] 
+ - - Needler 
+
+ Special Order: Ungoy Plasma Grenade Assault! (Any Unggoy) [+5]
