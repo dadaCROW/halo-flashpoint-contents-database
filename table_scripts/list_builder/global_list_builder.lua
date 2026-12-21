@@ -63,7 +63,14 @@ local HF_LB_SPAWN_GAP = 0.6    -- seconds between tray spawns (keeps loading smo
 -- Only needed when the official builder uses a different name than the mod.
 -- Example:  ["spartan mark vii"] = "spartan mk vii",
 local HF_LB_MODEL_ALIASES = {
+    -- Phoenix Fireteam sculpts use the matching Spartan cards
+    ["phoenix brawler"] = "spartan brawler",
+    ["phoenix deadeye"] = "spartan deadeye",
+    ["phoenix mk vii"]  = "spartan mk vii",
+    ["phoenix zvezda"]  = "spartan zvezda",
 }
+-- UK spellings used by the official app -> the mod's spelling (whole words)
+local HF_LB_SPELLING = { honour = "honor", armour = "armor", colour = "color" }
 local HF_LB_ORDER_ALIASES = {
 }
 
@@ -107,6 +114,7 @@ local function hfLBNorm(s)
     s = string.lower(s)
     s = string.gsub(s, "['\226\128\153`]", "")  -- ' and the curly ’ bytes
     s = string.gsub(s, "[^%w]+", " ")
+    s = string.gsub(s, "%w+", function(w) return HF_LB_SPELLING[w] end)
     return hfLBTrim(string.gsub(s, "%s+", " "))
 end
 
@@ -202,7 +210,10 @@ local function hfLBCatalogue()
             end
             local desc = hfLBUnescape(hfLBJsonField(jsonStr, "Description"))
             local gm = hfLBUnescape(hfLBJsonField(jsonStr, "GMNotes"))
+            local loadout = {}   -- weapons printed on the card ("Weapon: X")
+            for w in string.gmatch(desc or "", "Weapon:%s*([^\r\n]+)") do table.insert(loadout, w) end
             table.insert(cat.models, {
+                loadout = loadout,
                 raw = raw, display = flat, base = hfLBNorm(base), full = hfLBNorm(flat),
                 variant = variant, points = hfLBPoints(desc), faction = hfLBFaction(desc),
                 det = hfLBTag(gm, "det"), detpts = tonumber(hfLBTag(gm, "detpts") or ""),
@@ -416,6 +427,42 @@ local function hfLBFindCommand(cmds, entry)
     return best
 end
 
+-- Weapon lines under a model that are NOT printed on its card (M11 Combat
+-- Knife, Energy Dagger, ...) are paid add-ons: spawn their weapon cards too.
+-- If the list's model price is no higher than the card's, the weapon is
+-- already included, so nothing extra is spawned.
+local function hfLBOnCard(m, w)
+    for _, l in ipairs(m.loadout or {}) do
+        if hfLBNorm(l) == hfLBNorm(w) or hfLBPieceMatches(w, l) or hfLBPieceMatches(l, w) then return true end
+    end
+    if m.variant and hfLBVariantMatches(m.variant, { w }) then return true end
+    return false
+end
+
+local function hfLBWeaponExtras(cat, e, m, pts, res)
+    local out, cost = {}, 0
+    for _, w in ipairs(e.weapons or {}) do
+        if not hfLBOnCard(m, w) then
+            local n = hfLBNorm(w)
+            local hit = nil
+            for _, o in ipairs(cat.weapons) do if o.full == n then hit = o break end end
+            if not hit then hit = hfLBFindNamed(cat.weapons, w) end
+            if hit then table.insert(out, hit); cost = cost + (hit.points or 0) end
+        end
+    end
+    if #out > 0 and e.points and pts and e.points <= pts then
+        local names = {}
+        for _, o in ipairs(out) do table.insert(names, o.display) end
+        table.insert(res.notes, m.display .. ": " .. table.concat(names, ", ") ..
+            " looks included in its " .. e.points .. " pts - no extra card spawned")
+        return {}
+    end
+    if #out > 0 and e.points and pts and e.points ~= pts + cost then
+        table.insert(res.notes, m.display .. ": list says " .. e.points .. " pts, card + add-ons = " .. (pts + cost))
+    end
+    return out
+end
+
 -- Resolve a parsed list against the catalogue. Pure function (testable offline).
 function hfLBResolve(cat, list)
     local res = { models = {}, orders = {}, dets = {}, commands = {}, loose = {},
@@ -461,7 +508,8 @@ function hfLBResolve(cat, list)
                     table.insert(res.notes, m.display .. " has no " .. res.det .. " points; using its normal " .. m.points)
                 end
             end
-            table.insert(res.models, { entry = e, card = m, points = pts, detApplied = detApplied })
+            local extras = hfLBWeaponExtras(cat, e, m, pts, res)
+            table.insert(res.models, { entry = e, card = m, points = pts, detApplied = detApplied, extras = extras })
             if tie and #cands > 1 then table.insert(res.guessed, e.name .. " -> " .. m.display) end
         end
     end
@@ -855,9 +903,16 @@ function hfLBBuild(player, value, id)
         local e = usable[i]
         local nick, pts = r.card.raw, r.points
         dbPts = dbPts + pts
+        for _, w in ipairs(r.extras or {}) do dbPts = dbPts + (w.points or 0) end
         local spawnOn = function(tray)
             if i == 1 then first.tray = tray end
             tray.call("hfLBSpawnModel", { color = c, nickname = nick, points = r.detApplied and pts or nil })
+            for k, w in ipairs(r.extras or {}) do
+                local wn = w.raw
+                Wait.time(function()
+                    if not tray.isDestroyed() then tray.call("hfLBSpawnWeapon", { color = c, nickname = wn }) end
+                end, 0.3 * k)
+            end
         end
         if e.tray then
             if i == 1 then first.tray = e.tray end
@@ -941,6 +996,9 @@ function hfLBBuild(player, value, id)
     end
     for _, r in ipairs(res.models) do
         printToColor("  + " .. r.card.display .. "  [" .. r.points .. "]", c, {0.8, 1, 0.8})
+        for _, w in ipairs(r.extras or {}) do
+            printToColor("      + Weapon: " .. w.display .. "  [" .. (w.points or 0) .. "]  (on its tray)", c, {0.8, 1, 0.8})
+        end
     end
     for i, r in ipairs(res.orders) do
         if i <= HF_LB_MAX_SO then

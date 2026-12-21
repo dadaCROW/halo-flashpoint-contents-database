@@ -1,0 +1,15 @@
+Covenant Test [200 / 200]
+~ List Valid ~
+
+SANGHEILI HONOUR GUARD [+57] 
+ - - Energy Dagger 
+ - - Fuel Rod Gun 
+
+SANGHEILI HONOUR GUARD [+54] 
+ - - Energy Sword 
+
+SANGHEILI MINOR [+33] 
+ - - Energy Dagger 
+ - - Needler 
+
+ Special Order: Snap Shot (Any Spartan) [+5]

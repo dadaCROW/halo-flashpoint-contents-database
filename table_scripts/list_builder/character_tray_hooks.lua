@@ -65,3 +65,22 @@ function hfLBSpawnLoose(params)
         { position = { x = p[1], y = p[2], z = p[3] }, rotation = params.rotation }, params.bagIndex or 3)
     return true
 end
+
+-- Weapon add-ons listed under a model (e.g. M11 Combat Knife, Energy Dagger):
+-- same as the tray's weapon menus - melee/secondary weapons go to the
+-- secondary weapon slot, anything else to the primary slot.
+function hfLBSpawnWeapon(params)
+    activePlayerColour = resolveColour(params and params.color)
+    local sp = pd(activePlayerColour).spawnPositions
+    local nick = params.nickname
+    if secondaryWeapons[nick] then
+        spawnFromDB("WeaponUpgrades", nick, sp.weaponAlt1, 2)
+        slotActive.secondaryWeaponActive = true
+    else
+        spawnFromDB("WeaponUpgrades", nick, sp.weapon, 2)
+        slotActive.primaryWeaponActive = true
+    end
+    self.clearButtons()
+    showMainMenu()
+    return true
+end
